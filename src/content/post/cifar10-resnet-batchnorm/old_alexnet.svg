@@ -1,65 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 265" width="860" height="265" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 280" width="880" height="280" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#475569"/>
     </marker>
   </defs>
 
-  <rect x="0" y="0" width="860" height="265" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <rect x="1" y="1" width="878" height="278" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
 
   <!-- Top row: Conv feature extractor -->
-  <text x="24" y="30" font-size="13" font-weight="600" fill="#dc2626">特征提取部分：纯 Conv + ReLU 串行（无 BatchNorm、无 ResNet 捷径）</text>
+  <text x="28" y="32" font-size="13" font-weight="600" fill="#dc2626">特征提取部分：纯 Conv + ReLU 串行（无 BatchNorm、无 ResNet 捷径）</text>
 
-  <rect x="24" y="46" width="92" height="50" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="70" y="68" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">输入图像</text>
-  <text x="70" y="86" text-anchor="middle" font-size="11.5" fill="#64748b">3×32×32 (/255)</text>
+  <rect x="28" y="48" width="120" height="54" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="88" y="71" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">输入图像</text>
+  <text x="88" y="90" text-anchor="middle" font-size="11.5" fill="#64748b">3×32×32 (/255)</text>
 
-  <line x1="116" y1="71" x2="144" y2="71" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="148" y1="75" x2="174" y2="75" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
 
-  <rect x="150" y="46" width="124" height="50" rx="8" fill="#fff1f2" stroke="#fda4af" stroke-width="1.5"/>
-  <text x="212" y="68" text-anchor="middle" font-size="13" font-weight="600" fill="#9f1239">Conv1 + ReLU</text>
-  <text x="212" y="86" text-anchor="middle" font-size="11.5" fill="#be123c">64ch, Pool → 16×16</text>
+  <rect x="180" y="48" width="164" height="54" rx="8" fill="#fff1f2" stroke="#fda4af" stroke-width="1.5"/>
+  <text x="262" y="71" text-anchor="middle" font-size="13" font-weight="600" fill="#9f1239">Conv1 + ReLU</text>
+  <text x="262" y="90" text-anchor="middle" font-size="11.5" fill="#be123c">64ch, Pool → 16×16</text>
 
-  <line x1="274" y1="71" x2="302" y2="71" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="344" y1="75" x2="370" y2="75" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
 
-  <rect x="308" y="46" width="124" height="50" rx="8" fill="#fff1f2" stroke="#fda4af" stroke-width="1.5"/>
-  <text x="370" y="68" text-anchor="middle" font-size="13" font-weight="600" fill="#9f1239">Conv2 + ReLU</text>
-  <text x="370" y="86" text-anchor="middle" font-size="11.5" fill="#be123c">192ch, Pool → 8×8</text>
+  <rect x="376" y="48" width="164" height="54" rx="8" fill="#fff1f2" stroke="#fda4af" stroke-width="1.5"/>
+  <text x="458" y="71" text-anchor="middle" font-size="13" font-weight="600" fill="#9f1239">Conv2 + ReLU</text>
+  <text x="458" y="90" text-anchor="middle" font-size="11.5" fill="#be123c">192ch, Pool → 8×8</text>
 
-  <line x1="432" y1="71" x2="460" y2="71" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="540" y1="75" x2="566" y2="75" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
 
-  <rect x="466" y="46" width="160" height="50" rx="8" fill="#fff1f2" stroke="#fda4af" stroke-width="1.5"/>
-  <text x="546" y="68" text-anchor="middle" font-size="13" font-weight="600" fill="#9f1239">Conv3→4→5 + ReLU</text>
-  <text x="546" y="86" text-anchor="middle" font-size="11.5" fill="#be123c">384→256→256, Pool → 4×4</text>
+  <rect x="572" y="48" width="216" height="54" rx="8" fill="#fff1f2" stroke="#fda4af" stroke-width="1.5"/>
+  <text x="680" y="71" text-anchor="middle" font-size="13" font-weight="600" fill="#9f1239">Conv3→4→5 + ReLU</text>
+  <text x="680" y="90" text-anchor="middle" font-size="11.5" fill="#be123c">384→256→256, Pool → 4×4</text>
 
   <!-- Connector to row 2 -->
-  <path d="M 626 71 L 780 71 L 780 124 L 70 124 L 70 156" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+  <path d="M 788 75 L 824 75 L 824 128 L 88 128 L 88 164" fill="none" stroke="#475569" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arr)"/>
 
   <!-- Bottom row: Giant FC classifier -->
-  <text x="24" y="148" font-size="13" font-weight="600" fill="#b45309">分类头部分：巨型全连接层（占全网 70%+ 参数，极易过拟合）</text>
+  <text x="180" y="156" font-size="13" font-weight="600" fill="#b45309">分类头部分：巨型全连接层（占全网 70%+ 参数，极易过拟合）</text>
 
-  <rect x="24" y="162" width="108" height="50" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="78" y="184" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Flatten</text>
-  <text x="78" y="202" text-anchor="middle" font-size="11.5" fill="#64748b">256×4×4 = 4096</text>
+  <rect x="28" y="170" width="120" height="54" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="88" y="193" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Flatten</text>
+  <text x="88" y="212" text-anchor="middle" font-size="11.5" fill="#64748b">256×4×4 = 4096</text>
 
-  <line x1="132" y1="187" x2="160" y2="187" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="148" y1="197" x2="174" y2="197" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
 
-  <rect x="166" y="162" width="186" height="50" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.8"/>
-  <text x="259" y="184" text-anchor="middle" font-size="13" font-weight="600" fill="#92400e">Dropout + Linear(4096→1024)</text>
-  <text x="259" y="202" text-anchor="middle" font-size="11.5" fill="#b45309">单层 420 万参数！</text>
+  <rect x="180" y="170" width="240" height="54" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.8"/>
+  <text x="300" y="193" text-anchor="middle" font-size="13" font-weight="600" fill="#92400e">Dropout + Linear(4096→1024)</text>
+  <text x="300" y="212" text-anchor="middle" font-size="11.5" fill="#b45309">单层 420 万参数！</text>
 
-  <line x1="352" y1="187" x2="380" y2="187" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="420" y1="197" x2="446" y2="197" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
 
-  <rect x="386" y="162" width="186" height="50" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
-  <text x="479" y="184" text-anchor="middle" font-size="13" font-weight="600" fill="#92400e">Dropout + Linear(1024→512)</text>
-  <text x="479" y="202" text-anchor="middle" font-size="11.5" fill="#b45309">52 万参数</text>
+  <rect x="452" y="170" width="230" height="54" rx="8" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="567" y="193" text-anchor="middle" font-size="13" font-weight="600" fill="#92400e">Dropout + Linear(1024→512)</text>
+  <text x="567" y="212" text-anchor="middle" font-size="11.5" fill="#b45309">52 万参数</text>
 
-  <line x1="572" y1="187" x2="600" y2="187" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="682" y1="197" x2="708" y2="197" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
 
-  <rect x="606" y="162" width="112" height="50" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-  <text x="662" y="184" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Linear(512→10)</text>
-  <text x="662" y="202" text-anchor="middle" font-size="11.5" fill="#64748b">10 类输出</text>
+  <rect x="714" y="170" width="138" height="54" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="783" y="193" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Linear(512→10)</text>
+  <text x="783" y="212" text-anchor="middle" font-size="11.5" fill="#64748b">10 类输出</text>
 
   <!-- Summary caption -->
-  <text x="430" y="244" text-anchor="middle" font-size="12.5" fill="#475569">总参数约 700 万，训练集仅 4.5 万张无增强原图 → 训练欠稳定 + 后期严重过拟合</text>
+  <text x="440" y="256" text-anchor="middle" font-size="12.5" fill="#475569">总参数约 700 万，训练集仅 4.5 万张无增强原图 → 训练欠稳定 + 后期严重过拟合</text>
 </svg>
