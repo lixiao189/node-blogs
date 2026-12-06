@@ -1,13 +1,13 @@
 ---
-title: "PyTorch 训练 CIFAR-10 卡在 78% 怎么解决：BatchNorm、数据增强与残差连接实测"
-description: "手写 CNN 跑 CIFAR-10 验证集卡在 78% 且严重过拟合。本文记录排查过程，通过单因素消融实验与 32 层 CNN 对照，说明数据增强、BatchNorm 和残差连接为什么有效，并附一份无过度封装的 PyTorch ResNet-32 代码。"
+title: "如何用 BatchNorm 和 ResNet 解决 PyTorch 训练 CIFAR-10 过拟合、准确率卡在 78% 的问题"
+description: "手写 AlexNet 跑 CIFAR-10 时严重过拟合且准确率卡在 78%。本文从旧模型的计算图出发分析过拟合与训练效果差的原因，提出数据增强、BatchNorm 和 ResNet 改进方案并用控制变量实验验证，最后附无过度封装的 PyTorch 代码。"
 publishDate: 2026-12-06
 tags: ["Deep Learning", "PyTorch", "ResNet", "CNN"]
 ---
 
 ## 遇到的问题
 
-用 PyTorch 手写了一个 5 层卷积 + 3 层全连接的 AlexNet 风格网络跑 CIFAR-10（45,000 训练 / 5,000 验证 / 10,000 测试，40 epochs，`Adam(lr=1e-3)`，运行在 Apple Silicon MPS 上），训练日志如下：
+用 PyTorch 手写了一个 AlexNet 风格的 CNN 跑 CIFAR-10（45,000 训练 / 5,000 验证 / 10,000 测试，40 epochs，`Adam(lr=1e-3)`，运行在 Apple Silicon MPS 上），训练日志如下：
 
 ```text
 epoch:  1, train_loss: 1.7865, val_loss: 1.5075, val_acc: 0.4422
@@ -17,31 +17,64 @@ epoch: 30, train_loss: 0.2844, val_loss: 0.7844, val_acc: 0.7780
 epoch: 40, train_loss: 0.2183, val_loss: 0.8731, val_acc: 0.7732
 ```
 
-问题很明显：
-- `train_loss` 降到了 `0.2183`，模型把训练集记住了；
-- `val_loss` 在第 17 轮（`0.7007`）就见底，后面一路反弹到 `0.8731`；
-- `val_acc` 卡在 `77% ~ 78%` 上不去。
+日志暴露了两个叠加在一起的问题：
+1. **严重过拟合**：`train_loss` 一路降到 `0.2183`，但 `val_loss` 在第 17 轮（`0.7007`）就见底，后面一路反弹到 `0.8731`，模型只是把训练集背下来了。
+2. **训练效果差、准确率上限低**：即便看验证集最好的那一轮，`val_acc` 也只停在 `77% ~ 78%` 附近来回震荡。
 
-### 先排除硬件后端问题（MPS vs CPU）
+### 先排除 Mac MPS 后端的嫌疑
 
-一开始怀疑是不是 Mac 的 MPS 后端算子精度有问题。固定相同的随机种子、初始权重和数据顺序（关闭 Dropout 排除随机掩码干扰），对比 CPU 和 MPS 的数值误差：
+一开始怀疑过是不是苹果 MPS 后端算子精度有问题。固定相同的随机种子、初始权重和数据顺序（关闭 Dropout 排除随机掩码干扰），对比 CPU 和 MPS 的数值误差：
 
 - 无 BN：第 1 步前向最大误差 `5.59e-08`，梯度最大误差 `3.22e-07`，MPS 比 CPU 快 **4.9 倍**；
 - 有 BN：第 1 步前向最大误差 `2.98e-06`，梯度最大误差 `2.05e-04`，MPS 比 CPU 快 **4.8 倍**。
 
-误差在 `float32` 正常范围内，硬件没问题。卡在 78% 是训练配置和模型结构本身的问题。
+误差在 `float32` 正常范围内，硬件后端没有问题，根因在模型结构和训练方案。
 
 ---
 
-## 实验一：控制变量排查，每次只加 1 项改进
+## 旧方案的模型计算图与问题分析
 
-为了看清到底哪个改动最有效，固定 `seed=42`、`batch_size=128`、`30 epochs`，在原始 AlexNet 上每次只加 1 项改动：
+先看旧版 AlexNet 的计算图：
 
-1. **+ Normalize**：按训练集 RGB 通道的均值和标准差做标准化（验证集和测试集必须复用训练集的统计量，避免数据泄漏）。
-2. **+ Data Aug**：只对训练集做 `RandomCrop(32, padding=4)` + `RandomHorizontalFlip()`。
-3. **+ BatchNorm**：在 5 层卷积后分别加 `BatchNorm2d`（卷积设 `bias=False`）。
-4. **+ AdamW & CosineLR**：把恒定学习率的 `Adam(lr=1e-3)` 换成 `AdamW(lr=1e-3, weight_decay=5e-4)` + `CosineAnnealingLR`。
-5. **All 4 Combined**：4 项全部打开。
+![旧方案 AlexNet 计算图](./old_alexnet.svg)
+
+顺着这张计算图，就能很清楚地定位为什么它既**严重过拟合**又**训练效果差**：
+
+### 1. 为什么会严重过拟合？
+- **完全没有数据增强**：直接用 `TensorDataset` 把 4.5 万张原图反复喂给模型，没有任何平移或翻转变化。
+- **全连接层参数过于臃肿**：整个网络约 **700 万参数**，其中 70% 以上堆在最后的线性层（仅 `Linear(4096, 1024)` 一层就有 **420 万参数**）。参数量是训练样本数的 150 倍，而且 `Flatten` 后接全连接会破坏空间平移不变性，网络很容易靠死记硬背像素位置拿高训练分。
+- **没有权重衰减**：`Adam(lr=1e-3)` 默认 `weight_decay=0`，不对过大的权重做惩罚。
+
+### 2. 为什么训练效果差、准确率上不去？
+- **卷积层缺少 BatchNorm**：5 层卷积全是 `Conv + ReLU` 串行。前几层权重一更新，传到后面几层的数值分布就会漂移（数值过大或大面积变负被 ReLU 截成 0），梯度不稳定，卷积层的特征提取能力根本没训充分。
+- **输入未按通道标准化**：图片只做了 `/ 255.0` 落在 `[0, 1]`，各 RGB 通道的均值和方差不一致。
+- **学习率全程恒定**：40 轮一直用 `lr=1e-3`，后期步子太大，在极值附近来回震荡。
+- **浅层瓶颈与深层退化**：5 层卷积的特征抽象深度有限，但如果直接把纯卷积堆到二三十层，又会遇到梯度衰减和深层优化退化，反而越堆越差。
+
+---
+
+## 改进措施
+
+针对上面拆出来的两类问题，分别对症下药：
+
+### 针对“严重过拟合”
+1. **数据增强（Data Augmentation）**：只在训练集上加 `RandomCrop(32, padding=4)` + `RandomHorizontalFlip()`，迫使模型学习目标本身的形状与纹理，而不是死记像素坐标（验证集和测试集不做随机增强）。
+2. **权重衰减（`AdamW`）**：改用 `AdamW(..., weight_decay=5e-4)`，限制权重无限增大。
+3. **砍掉巨型全连接层**：在新的 ResNet 架构里用全局平均池化 `AdaptiveAvgPool2d(1)` 替代 `4096 -> 1024 -> 512`，大幅压缩分类头参数，降低过拟合风险。
+
+### 针对“训练效果差 / 深层训不动”
+1. **输入按通道标准化（Normalize）**：用训练集算出的 RGB 均值/标准差做标准化（验证集和测试集复用训练集的统计量，避免数据泄漏）。
+2. **余弦学习率衰减（`CosineAnnealingLR`）**：前期步子大快速收敛，后期学习率平滑降到接近 0，消除震荡。
+3. **BatchNorm（`BatchNorm2d`）**：每层卷积后做批归一化，把激活值拉回稳定分布，解决深层数值漂移。
+4. **ResNet（`self.shortcut` 跳跃连接）**：绕过卷积层直接把输入 `x` 加到输出上，解决深层纯卷积的梯度衰减与优化退化问题。
+
+---
+
+## 实验验证
+
+### 实验一：在旧 AlexNet 上做单因素消融（每次只加 1 项）
+
+固定 `seed=42`、`batch_size=128`、`30 epochs`，先不动 AlexNet 架构，每次只加 1 项改动，看各自对**过拟合**和**准确率**的实际影响：
 
 | 实验组 | Best Val Acc | Test Acc | 相对 Baseline | 末轮 Train / Val Loss | Val - Train Loss |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -54,70 +87,45 @@ epoch: 40, train_loss: 0.2183, val_loss: 0.8731, val_acc: 0.7732
 
 ![AlexNet 控制变量消融实验](./ablation_results.png)
 
-### 为什么这几项有效
-
-- **BatchNorm（单项 +6.53%）**：把“减均值、除标准差”放进每一层卷积后面。没有 BN 时，前面几层权重一动，后面层的输出分布就会偏移（数值变大或大面积变负被 ReLU 截成 0），梯度很难稳定传回去。加上 BN 后，每层输入尺度稳定，收敛快得多，但只加 BN 还是会过拟合（`val_loss = 0.874`）。
-- **Data Aug（单项 +1.93%，过拟合几乎归零）**：原始 AlexNet 参数约 **700 万**（光 `Linear(4096, 1024)` 一层就占 420 万），训练集只有 4.5 万张 32×32 小图，不做增强很快就能背下来。加上随机裁剪和水平翻转后，`Val - Train Loss` 降到 `+0.024`；单项只涨了 1.93%，是因为没加 BN 时增强后的样本更难训，30 轮还没收完。
-- **AdamW & CosineLR（单项 +0.73%，`val_loss` 反而升到 1.395）**：没有数据增强时，更好的优化器和余弦学习率衰减只会帮模型把训练集背得更彻底（`train_loss` 直接降到 `0.014`），反而加剧过拟合。
-- **4 项合并（77.91% → 88.65%，+10.74%）**：Normalize 和 BatchNorm 让网络学得稳，Data Aug 限制死记硬背，CosineLR 在后期收小步长，不换架构就把测试集准确率拉高了超过 10 个百分点。
+几条关键观察直接印证了前面的分析：
+- **解决过拟合最直接的是 Data Aug**：单加 Data Aug 就把 `Val - Train Loss` 从 `+0.929` 压到 **`+0.024`**，几乎消除了过拟合；它单项只涨了 `+1.93%`，是因为没有 BN 时增强后的图片更难学，30 轮还没收敛完。
+- **解决训练效果差最立竿见影的是 BatchNorm（+6.53%）**：加上 BN 后卷积层一下子能训开了，但只加 BN 依然过拟合（`val_loss = 0.874`）。
+- **只加 `AdamW & CosineLR` 会反向证明过拟合**：没有数据增强时，更好的优化器只会把训练集背得更死（`train_loss = 0.014`），导致 `val_loss` 反而飙到 `1.395`。
+- **4 项合并（77.91% → 88.65%）**：同时治好了过拟合和欠收敛，`val_loss` 降到 `0.367`，准确率直接涨了 **10.74%**。
 
 ---
 
-## 实验二：为什么不能靠“纯堆卷积层”继续提分？
+### 实验二：32 层 CNN 的 BatchNorm × ResNet 2×2 对照
 
-AlexNet 全套配置跑完还是停在 88.7% 左右，主要受限于架构本身：
-1. 超过 70% 的参数堆在最后的全连接层（`4096 -> 1024 -> 512 -> 10`），容易过拟合且破坏空间平移不变性；
-2. 只有 5 层卷积，特征提取深度不够。但如果直接把纯卷积层堆到几十层，训练会退化，甚至不如浅层网络。
+为了验证“去掉巨型 FC 层 + 堆深卷积”时 **BatchNorm** 和 **ResNet** 各自的作用，构建了一个 **32 层** 的 CIFAR-10 CNN（通道 `16 -> 32 -> 64`，用 `AdaptiveAvgPool2d(1)` 取代大 FC 层，总参数仅 **46 万**，不到 AlexNet 的 1/15）。在相同的标准化、数据增强与 `AdamW + CosineLR`（30 epochs）下，对比 4 种组合：
 
-下面用一个 **32 层** 的 CIFAR-10 CNN 做验证（通道 `16 -> 32 -> 64`，用全局平均池化 `AdaptiveAvgPool2d(1)` 替代大 FC 层，总参数仅 **46 万**，不到 AlexNet 的 1/15）。在相同的标准化、数据增强、`AdamW + CosineLR`（30 epochs）下，对比 **BatchNorm × 残差连接** 的 4 种组合：
-
-| | 无残差 (Plain-32) | 有残差 (ResNet-32, `x + F(x)`) | 残差带来的提升 |
+| | 无 ResNet (Plain-32) | 有 ResNet (ResNet-32, `x + F(x)`) | ResNet 带来的提升 |
 | :--- | :---: | :---: | :---: |
 | **无 BatchNorm** | **67.38%** (`train_loss=0.847`) | **78.56%** (`train_loss=0.468`) | **+11.18%** |
 | **有 BatchNorm** | **81.78%** (`train_loss=0.400`) | **86.73%** (`train_loss=0.233`) | **+4.95%** |
 | **BN 带来的提升** | **+14.40%** | **+8.17%** | 总提升 **+19.35%** |
 
-![32 层 CNN 深层退化与残差连接对照](./resnet_degradation.png)
+![32 层 CNN 深层退化与 ResNet 对照](./resnet_degradation.png)
 
-### 实验结论
-
-1. **纯堆 32 层卷积，准确率反而掉到 67.38%**
-   比 5 层 AlexNet（77.91%）还低 10.5%。末轮 `train_loss` 停在 `0.847`，第 1 轮传回第一层卷积的梯度范数只有 `0.75`（加 BN 后是 `2.39`），属于典型的梯度衰减和深层优化退化，不是过拟合。
-2. **不加 BN、只加残差（78.56%，+11.18%）**
-   加上 `x + F(x)` 后，第 1 层梯度翻倍到 `1.54`，网络能训动了。但每个残差块都在做加法，没有 BN 控制数值尺度时，越往深层方差越大，收敛偏慢，比同时加 BN 的版本低了 8.17%。
-3. **只加 BN、不加残差（81.78%，+14.40%）**
-   BN 稳住了逐层数值和梯度，但 32 层纯串行结构依然存在优化退化（`train_loss = 0.400`）。
-4. **BN + 残差同时使用（86.73%，总 +19.35%）**
-   - **残差连接** 负责打通梯度和特征的直通路径，解决深层退化；
-   - **BatchNorm** 负责把每层输出的均值和方差拉回稳定范围，防止数值越滚越大。
-   - 参数量不到 AlexNet 的 1/15，30 轮就能到 86.73%。如果加宽通道到标准 ResNet-18 并增加训练轮数，CIFAR-10 可以稳定在 93% 以上。
+结果很清晰：
+1. **纯堆 32 层卷积，准确率掉到 67.38%**（比 5 层 AlexNet 还低 10.5%）。`train_loss` 停在 `0.847`，第 1 轮传回第一层卷积的梯度范数只有 `0.75`（加 BN 后是 `2.39`），这是深层梯度衰减和优化退化导致的训练失败。
+2. **不加 BN、只加 ResNet（78.56%，+11.18%）**：`x + F(x)` 让第 1 层梯度翻倍到 `1.54`，把网络救活了；但由于每个块都在做加法、缺少 BN 稳压，深层方差越滚越大，收敛偏慢。
+3. **只加 BN、不加 ResNet（81.78%，+14.40%）**：BN 稳住了数值尺度，但 32 层串行结构仍有退化（`train_loss = 0.400`）。
+4. **BatchNorm + ResNet 同时使用（86.73%，总 +19.35%）**：ResNet 打通深层梯度路径，BatchNorm 控制逐层数值尺度，两者互补。仅 46 万参数 30 轮就能到 86.73%；把通道加宽到标准 ResNet-18 并延长训练轮数即可稳定超过 93%。
 
 ---
 
-## 延伸：Transformer 里对应的机制
+## 新方案：ResNet 计算图与无过度封装的 PyTorch 代码
 
-同样的思路在 2017 年原版 *Attention Is All You Need* 里也能一一对应上：
+ResNet 块的核心是 `self.shortcut(x)`——一条**绕过两层卷积的捷径**，把输入 `x` 直接送到出口，和主路算出的修正量 `F(x)` 相加后再统一过 `ReLU`：
 
-- **`Add & Norm`**：$\text{LayerNorm}(x + \text{Sublayer}(x))$。用 **LayerNorm**（对单个 token 内部的特征维做归一化，不依赖 `batch_size`）配残差连接，对应 CNN 里的 `BatchNorm + Residual`。
-- **$\frac{1}{\sqrt{d_k}}$ 缩放**：高维点积 $QK^T$ 方差会放大 $d_k$ 倍，直接进 `softmax` 会饱和导致梯度趋近 0，除以 $\sqrt{d_k}$ 把方差拉回 1。
-- **Embedding 乘以 $\sqrt{d_{\text{model}}}$**：避免刚初始化的词向量太小，被 $[-1, 1]$ 的位置编码淹没。
-- **学习率 Warmup**：稳住原版 Post-Norm 在训练初期较大的梯度方差。
+![ResNet 残差块计算图](./residual_block.svg)
 
-现代大语言模型把结构微调成了 `x + Sublayer(RMSNorm(x))`（Pre-Norm）+ $1/\sqrt{d_k}$ + QK-Norm + 梯度裁剪，本质上还是同一件事：**保证深层梯度传得回去（残差），同时按住每层数值不发散也不塌缩（归一化与缩放）**。
+- **形状不变时**：`self.shortcut = nn.Identity()`，原样透传 `x`，等价于 `out + x`。
+- **降采样或升通道时（`stride=2` 或 `in_c != out_c`）**：`x` 和 `out` 形状对不上，用 `1×1` 卷积 + BN 把 `x` 对齐到和 `out` 相同的形状再相加。
+- **反向传播视角**：对 `y = F(x) + x` 求导得 $\frac{\partial F(x)}{\partial x} + 1$，这个 `+ 1` 让梯度能无损传回浅层。
 
----
-
-## 残差块的数据流与无过度封装的 PyTorch 实现
-
-残差块里 `self.shortcut(x)` 的语义很简单：它是一条**绕过两层卷积的捷径**，把输入 `x` 直接送到出口，和主路算出的修正量 `F(x)` 相加后再过 `ReLU`：
-
-![残差块数据流图](./residual_block.svg)
-
-- **绝大多数块（尺寸和通道不变）**：`self.shortcut = nn.Identity()`，什么都不做，原样返回 `x`，等价于 `out + x`。
-- **跨 Stage 降采样或升通道时（`stride=2` 或 `in_c != out_c`）**：`x` 和 `out` 形状对不上，不能直接相加，这时 `self.shortcut` 用一个 `1×1` 卷积 + BN 把 `x` 对齐到和 `out` 相同的形状。
-- **反向传播视角**：对 `y = F(x) + x` 求导得到 $\frac{\partial F(x)}{\partial x} + 1$，这个 `+ 1` 让梯度可以无损传回浅层。
-
-下面就是上面实验中跑出 **86.73%** 的 `ResNet-32` 完整代码。去掉了常见的 `_make_stage` 工厂函数，直接用平铺的 `nn.Sequential` 展开，每一层的输入输出维度都能直接看到：
+下面就是实验二中跑出 **86.73%** 的 `ResNet-32` 完整代码。去掉了常见的 `_make_stage` 工厂函数，直接用平铺的 `nn.Sequential` 展开，每一层的输入输出维度都能直接看到：
 
 ```python
 import torch
@@ -126,7 +134,7 @@ from torch import nn
 
 
 class ResidualBlock(nn.Module):
-    """标准残差块：两层 3x3 卷积 + BatchNorm + 残差捷径 (+ x)"""
+    """标准 ResNet 块：两层 3x3 卷积 + BatchNorm + shortcut 捷径 (+ x)"""
 
     def __init__(self, in_c: int, out_c: int, stride: int = 1):
         super().__init__()
@@ -150,12 +158,12 @@ class ResidualBlock(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = F.relu(self.bn1(self.conv1(x)), inplace=True)
         out = self.bn2(self.conv2(out))
-        out = out + self.shortcut(x)  # 残差连接：绕过上面两层卷积，与主路相加
+        out = out + self.shortcut(x)  # ResNet 核心：绕过上面两层卷积，与主路相加
         return F.relu(out, inplace=True)
 
 
 class ResNet32CIFAR(nn.Module):
-    """32 层 CIFAR-10 ResNet：1 层起始卷积 + 15 个残差块 (30 层) + 1 层分类头"""
+    """32 层 CIFAR-10 ResNet：1 层起始卷积 + 15 个 ResNet 块 (30 层) + 1 层分类头"""
 
     def __init__(self, num_classes: int = 10):
         super().__init__()
@@ -165,7 +173,7 @@ class ResNet32CIFAR(nn.Module):
             nn.BatchNorm2d(16),
             nn.ReLU(inplace=True),
 
-            # Stage 1: 32x32, 16 通道（5 个残差块 = 10 层）
+            # Stage 1: 32x32, 16 通道（5 个块 = 10 层）
             ResidualBlock(16, 16, stride=1),
             ResidualBlock(16, 16, stride=1),
             ResidualBlock(16, 16, stride=1),
@@ -196,7 +204,15 @@ class ResNet32CIFAR(nn.Module):
         return self.net(x)
 ```
 
-几个关键细节：
-- **`bias=False` + `BatchNorm2d`**：卷积后接 BN 时，常数偏置会被减均值抵消，关掉可省参数。
-- **`1×1` 卷积 Shortcut**：只在跨 Stage 降采样或升通道时用来对齐形状，其余块都是零参数的 `nn.Identity()`。
-- **`AdaptiveAvgPool2d(1)`**：把 `(B, 64, 8, 8)` 直接压成 `(B, 64)` 送进线性分类层，省掉 AlexNet 几百万参数的全连接层。
+---
+
+## 延伸：Transformer 里对应的机制
+
+把同样的视角放到 2017 年原版 *Attention Is All You Need*，会发现它解决的也是同一对问题（梯度直通 + 控制数值尺度）：
+
+- **`Add & Norm`**：$\text{LayerNorm}(x + \text{Sublayer}(x))$。用 **LayerNorm**（对单个 token 内部的特征维做归一化，不依赖 `batch_size`）配跳跃连接，对应 CNN 里的 `BatchNorm + ResNet`。
+- **$\frac{1}{\sqrt{d_k}}$ 缩放**：高维点积 $QK^T$ 方差会放大 $d_k$ 倍，直接进 `softmax` 会饱和导致梯度趋近 0，除以 $\sqrt{d_k}$ 把方差拉回 1。
+- **Embedding 乘以 $\sqrt{d_{\text{model}}}$**：避免刚初始化的词向量太小，被 $[-1, 1]$ 的位置编码淹没。
+- **学习率 Warmup**：稳住原版 Post-Norm 在训练初期较大的梯度方差。
+
+现代大语言模型把结构微调成了 `x + Sublayer(RMSNorm(x))`（Pre-Norm）+ $1/\sqrt{d_k}$ + QK-Norm + 梯度裁剪，底层逻辑和 CNN 一脉相承。
